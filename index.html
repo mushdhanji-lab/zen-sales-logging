@@ -56,6 +56,12 @@
     </p>
   </header>
 
+  <div id="userBar" style="display:none" class="text-sm text-slate-600">
+    <span id="userEmail"></span>
+    <a id="adminLink" style="display:none" href="admin.html" class="ml-3 font-semibold text-primary-600">Admin dashboard</a>
+    <button type="button" id="signOutBtn" class="ml-3 font-semibold text-primary-600">Sign out</button>
+  </div>
+
   <div id="loading" class="text-center text-slate-500 py-16">Loading...</div>
 
   <div id="app" style="display:none" class="space-y-8">
@@ -472,58 +478,9 @@
   </div>
 </div>
 
+<script src="auth.js"></script>
 <script>
-  // Apps Script web app deployment with "Anyone, even anonymous" access -
-  // this is what keeps the page from ever hitting Google's account-chooser
-  // interstitial (the thing that was crashing on devices with multiple
-  // signed-in Google accounts). Never point this at a sign-in-required
-  // deployment.
-  var API_URL = 'https://script.google.com/macros/s/AKfycbzjpZpVpf3TGzuXRT-U4cwaba7avlkZcRaVXN-LaOeqP5iFZT8d3WrCD9MsYW5wk2UfSg/exec';
-  var API_KEY = '644c03e92928ea6d4f2a35b4b4a869e075a74719dd95cc70';
   var SELLABLE_STATUSES = ['Active - Won', 'Active - Pending'];
-
-  /**
-   * This deployment's /exec endpoint intermittently serves a non-JSON
-   * interstitial instead of the real response - r.json() then throws
-   * "Unexpected token '<'" (GET) or the fetch itself rejects as "Failed to
-   * fetch" (POST). Either way the request may have already gone through on
-   * the server even though the client sees a failure - confirmed directly:
-   * a customer showed up in Customers despite the app reporting an error.
-   * It almost always succeeds on the very next attempt, so a couple of
-   * quick retries avoid surfacing a transient blip as a hard failure.
-   *
-   * GET (read) calls are always safe to retry. POST actions are only safe
-   * when the backend itself is idempotent for a repeat call - do not use
-   * postJsonRetry for submitBatch (appends Sales Log rows unconditionally,
-   * every call - a retry after a false-negative failure would double-log a
-   * real delivery).
-   */
-  function fetchJsonRetry(url, attemptsLeft) {
-    if (attemptsLeft === undefined) attemptsLeft = 3;
-    return fetch(url)
-      .then(function(r) { return r.json(); })
-      .catch(function(err) {
-        if (attemptsLeft <= 1) throw err;
-        return new Promise(function(resolve) { setTimeout(resolve, 700); })
-          .then(function() { return fetchJsonRetry(url, attemptsLeft - 1); });
-      });
-  }
-
-  /** POST counterpart of fetchJsonRetry - only for backend actions with a server-side dedupe check (createCustomer, addLead). */
-  function postJsonRetry(url, bodyObj, attemptsLeft) {
-    if (attemptsLeft === undefined) attemptsLeft = 3;
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(bodyObj)
-    })
-      .then(function(r) { return r.json(); })
-      .catch(function(err) {
-        if (attemptsLeft <= 1) throw err;
-        return new Promise(function(resolve) { setTimeout(resolve, 700); })
-          .then(function() { return postJsonRetry(url, bodyObj, attemptsLeft - 1); });
-      });
-  }
 
   /**
    * Deterministic short hash of a payload's meaningful content, used as an
@@ -912,7 +869,7 @@
     // greyed-out overlay so it's clear the form is working, not stuck.
     document.getElementById('newCustSubmitting').classList.remove('hidden');
 
-    postJsonRetry(API_URL, { action: 'createCustomer', key: API_KEY, payload: payload })
+    ZenAuth.call({ action: 'createCustomer', payload: payload })
       .then(function(result) {
         submitBtn.disabled = false;
         document.getElementById('newCustSubmitting').classList.add('hidden');
@@ -1025,7 +982,7 @@
   }
 
   document.getElementById('refreshRecent').addEventListener('click', function() {
-    fetchJsonRetry(API_URL + '?api=recentActivity&key=' + encodeURIComponent(API_KEY))
+    ZenAuth.call({ action: 'recentActivity' })
       .then(function(data) {
         if (data && data.error) { showMessage(data.error, 'error'); return; }
         renderRecent(data);
@@ -1036,7 +993,7 @@
   // ---------- initial load ----------
   function loadInitialData() {
     document.getElementById('loading').textContent = 'Loading...';
-    fetchJsonRetry(API_URL + '?api=formData&key=' + encodeURIComponent(API_KEY))
+    ZenAuth.call({ action: 'formData' })
       .then(function(data) {
         if (data && data.error) throw new Error(data.error);
         customersFull = data.customers;
@@ -1077,7 +1034,7 @@
         loading.appendChild(retryBtn);
       });
   }
-  loadInitialData();
+  ZenAuth.start(loadInitialData);
 
   document.getElementById('saleForm').addEventListener('submit', function(e) {
     e.preventDefault();
@@ -1100,7 +1057,7 @@
     // Safe to retry a false-negative failure here (unlike a blind retry):
     // the server recognizes the same idempotencyKey and reports success
     // without appending the delivery a second time - see isDuplicateSubmission_.
-    postJsonRetry(API_URL, { action: 'submitBatch', key: API_KEY, payload: payload })
+    ZenAuth.call({ action: 'submitBatch', payload: payload })
       .then(function(result) {
         btn.disabled = false;
         btn.textContent = 'Submit All';
@@ -1137,7 +1094,7 @@
       return;
     }
     list.innerHTML = '<div class="p-6 text-sm text-slate-500 text-center">Loading...</div>';
-    fetchJsonRetry(API_URL + '?api=myLeads&salesperson=' + encodeURIComponent(salesperson) + '&key=' + encodeURIComponent(API_KEY))
+    ZenAuth.call({ action: 'myLeads', salesperson: salesperson })
       .then(function(leads) {
         if (leads && leads.error) { list.innerHTML = '<div class="p-6 text-sm text-red-600">' + leads.error + '</div>'; return; }
         myLeadsFull = leads;
@@ -1276,7 +1233,7 @@
       historyPanel.classList.toggle('hidden');
       if (willShow && !historyPanel.dataset.loaded) {
         historyPanel.innerHTML = '<div class="text-xs text-slate-500">Loading...</div>';
-        fetchJsonRetry(API_URL + '?api=leadHistory&customer=' + encodeURIComponent(lead.name) + '&key=' + encodeURIComponent(API_KEY))
+        ZenAuth.call({ action: 'leadHistory', customer: lead.name })
           .then(function(history) {
             historyPanel.dataset.loaded = '1'; // only mark loaded once it actually succeeded - a failed load can retry on the next click
             renderHistory(historyPanel, history);
@@ -1357,7 +1314,7 @@
       // Safe to retry a false-negative failure: the server recognizes the
       // same idempotencyKey and skips re-applying the update - see
       // isDuplicateSubmission_.
-      postJsonRetry(API_URL, { action: 'addLeadUpdate', key: API_KEY, payload: payload })
+      ZenAuth.call({ action: 'addLeadUpdate', payload: payload })
         .then(function(result) {
           saveBtn.disabled = false;
           saveBtn.textContent = 'Save update';
@@ -1401,8 +1358,7 @@
     browseTargets = null;
     document.getElementById('browseResults').innerHTML = '<div class="p-6 text-sm text-slate-500 text-center">Loading companies...</div>';
     var salesperson = document.getElementById('salesperson').value;
-    fetch(API_URL + '?api=browseTargets&salesperson=' + encodeURIComponent(salesperson) + '&key=' + encodeURIComponent(API_KEY))
-      .then(function(r) { return r.json(); })
+    ZenAuth.call({ action: 'browseTargets', salesperson: salesperson })
       .then(function(list) {
         if (list && list.error) throw new Error(list.error);
         browseTargets = list;
@@ -1564,7 +1520,7 @@
     document.getElementById('addLeadSubmittingText').textContent = isClaim ? 'Saving...' : 'Adding target...';
     document.getElementById('addLeadSubmitting').classList.remove('hidden');
 
-    postJsonRetry(API_URL, { action: isClaim ? 'claimLead' : 'addLead', key: API_KEY, payload: payload })
+    ZenAuth.call({ action: isClaim ? 'claimLead' : 'addLead', payload: payload })
       .then(function(result) {
         submitBtn.disabled = false;
         document.getElementById('addLeadSubmitting').classList.add('hidden');
@@ -1602,7 +1558,7 @@
     ['reportBySalesperson', 'reportByCity', 'reportByMonth'].forEach(function(id) {
       document.getElementById(id).innerHTML = '<tr><td colspan="5" class="px-6 py-8 text-sm text-slate-500 text-center">Loading...</td></tr>';
     });
-    fetchJsonRetry(API_URL + '?api=simpleReports&month=' + encodeURIComponent(month) + '&key=' + encodeURIComponent(API_KEY))
+    ZenAuth.call({ action: 'simpleReports', month: month })
       .then(function(data) {
         if (data && data.error) throw new Error(data.error);
         reportsLoadedForMonth = month;

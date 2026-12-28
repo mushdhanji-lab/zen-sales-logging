@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>ZEN Sales Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="https://www.gstatic.com/charts/loader.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 20px 60px;
+      background: #f7f7f8;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 0 0 12px; }
+    .subtitle { color: #666; font-size: 13px; margin-bottom: 20px; }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: #fff;
+      border: 1px solid #e2e2e4;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 20px;
+    }
+    .preset-btn {
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1a73e8;
+      background: #eaf1fd;
+      border: none;
+      border-radius: 20px;
+      cursor: pointer;
+    }
+    .preset-btn.active { background: #1a73e8; color: #fff; }
+    .controls input[type=date] {
+      padding: 7px 8px;
+      font-size: 13px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    .controls .sep { color: #999; font-size: 13px; }
+
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 22px; }
+    .kpi-tile { background: #fff; border: 1px solid #e2e2e4; border-radius: 10px; padding: 14px; }
+    .kpi-tile .label { font-size: 12px; color: #666; text-transform: uppercase; letter-spacing: .02em; }
+    .kpi-tile .value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .kpi-tile .delta { font-size: 12px; margin-top: 4px; }
+    .delta.up { color: #1e7e34; }
+    .delta.down { color: #c5221f; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+    .panel { background: #fff; border: 1px solid #e2e2e4; border-radius: 10px; padding: 14px; }
+    .chart { width: 100%; height: 280px; }
+    .chart.tall { height: 320px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #eee; }
+    th { color: #666; font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    .table-scroll { overflow-x: auto; }
+    .empty-note { color: #888; font-size: 13px; padding: 10px 2px; }
+
+    #loading { text-align: center; color: #666; padding: 60px 0; }
+    #authError { display: none; max-width: 480px; margin: 80px auto; text-align: center; color: #c5221f; }
+
+    @media (max-width: 720px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <h1>ZEN Sales Dashboard</h1>
+  <div class="subtitle">Admin view - pick a date range to explore.</div>
+
+  <div id="userBar" class="subtitle" style="display:none">
+    <span id="userEmail"></span> &middot; <a href="./">Sales entry</a> &middot;
+    <button type="button" id="signOutBtn" class="preset-btn">Sign out</button>
+  </div>
+
+  <div id="loading">Loading...</div>
+
+  <div id="app" style="display:none">
+    <div class="controls">
+      <button type="button" class="preset-btn" data-preset="7">Last 7 days</button>
+      <button type="button" class="preset-btn" data-preset="30">Last 30 days</button>
+      <button type="button" class="preset-btn" data-preset="month">This month</button>
+      <button type="button" class="preset-btn" data-preset="all">All time</button>
+      <span class="sep">|</span>
+      <input type="date" id="startDate">
+      <span class="sep">to</span>
+      <input type="date" id="endDate">
+    </div>
+
+    <div class="kpi-row">
+      <div class="kpi-tile">
+        <div class="label">Total units</div>
+        <div class="value" id="kpiTotal">-</div>
+        <div class="delta" id="kpiDelta"></div>
+      </div>
+      <div class="kpi-tile">
+        <div class="label">HORECA</div>
+        <div class="value" id="kpiHoreca">-</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="label">Supermarket</div>
+        <div class="value" id="kpiSupermarket">-</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="label">Active customers</div>
+        <div class="value" id="kpiActive">-</div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:20px">
+      <h2>Units over time</h2>
+      <div id="trendChart" class="chart tall"></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>Units by SKU</h2>
+        <div id="skuChart" class="chart"></div>
+      </div>
+      <div class="panel">
+        <h2>HORECA vs Supermarket</h2>
+        <div id="channelChart" class="chart"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>Salesperson leaderboard</h2>
+        <div id="spChart" class="chart"></div>
+      </div>
+      <div class="panel">
+        <h2>CRM pipeline (current snapshot)</h2>
+        <div id="pipelineChart" class="chart"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Top customers in range</h2>
+      <div class="table-scroll">
+        <table id="topCustomersTable">
+          <thead><tr><th>Customer</th><th>Units</th></tr></thead>
+          <tbody id="topCustomersBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="authError">
+    <h2>Not authorized</h2>
+    <p>Ask the sales tracker admin to add your Google account email to the Admins tab.</p>
+  </div>
+
+  <script src="auth.js"></script>
+  <script>
+    var latestRequest = 0;
+    var currentPreset = '30';
+
+    function fmtDate(d) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function rangeForPreset(preset) {
+      var end = new Date();
+      var start = new Date();
+      if (preset === '7') { start.setDate(end.getDate() - 6); }
+      else if (preset === '30') { start.setDate(end.getDate() - 29); }
+      else if (preset === 'month') { start = new Date(end.getFullYear(), end.getMonth(), 1); }
+      else if (preset === 'all') { start = new Date(2020, 0, 1); }
+      return { start: fmtDate(start), end: fmtDate(end) };
+    }
+
+    function setPresetActive(preset) {
+      currentPreset = preset;
+      document.querySelectorAll('.preset-btn').forEach(function(b) {
+        b.classList.toggle('active', b.dataset.preset === preset);
+      });
+    }
+
+    function applyPreset(preset) {
+      var r = rangeForPreset(preset);
+      document.getElementById('startDate').value = r.start;
+      document.getElementById('endDate').value = r.end;
+      setPresetActive(preset);
+      loadData();
+    }
+
+    document.querySelectorAll('.preset-btn').forEach(function(b) {
+      b.addEventListener('click', function() { applyPreset(b.dataset.preset); });
+    });
+    document.getElementById('startDate').addEventListener('change', function() { setPresetActive(''); loadData(); });
+    document.getElementById('endDate').addEventListener('change', function() { setPresetActive(''); loadData(); });
+
+    function loadData() {
+      var start = document.getElementById('startDate').value;
+      var end = document.getElementById('endDate').value;
+      if (!start || !end) return;
+      var request = ++latestRequest;
+      ZenAuth.call({ action: 'dashboard', start: start, end: end }).then(function(data) {
+        if (request !== latestRequest) return; // a newer date range was picked
+        if (data && data.code === 'FORBIDDEN') { showAuthError(); return; }
+        if (data && data.error) throw new Error(data.error);
+        render(data);
+      }).catch(function(err) {
+        if (request !== latestRequest) return;
+        var el = document.getElementById('loading');
+        el.style.display = 'block';
+        el.textContent = 'Failed to load: ' + err.message + ' - reload the page to try again.';
+      });
+    }
+
+    function showAuthError() {
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('app').style.display = 'none';
+      document.getElementById('authError').style.display = 'block';
+    }
+
+    function render(data) {
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('app').style.display = 'block';
+
+      document.getElementById('kpiTotal').textContent = data.grandTotal;
+      document.getElementById('kpiHoreca').textContent = data.channelTotals['HORECA'] || 0;
+      document.getElementById('kpiSupermarket').textContent = data.channelTotals['Supermarket'] || 0;
+      document.getElementById('kpiActive').textContent = data.activeCustomerCount;
+
+      var deltaEl = document.getElementById('kpiDelta');
+      if (data.pctChangeVsPreviousPeriod === null) {
+        deltaEl.textContent = '';
+      } else {
+        var pct = data.pctChangeVsPreviousPeriod;
+        deltaEl.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(1) + '% vs previous period';
+        deltaEl.className = 'delta ' + (pct >= 0 ? 'up' : 'down');
+      }
+
+      drawTrend(data.trend);
+      drawSku(data.skuTotals);
+      drawChannel(data.channelTotals);
+      drawSalespeople(data.salespersonLeaderboard);
+      drawPipeline(data.pipeline);
+      renderTopCustomers(data.topCustomers);
+    }
+
+    function drawTrend(trend) {
+      var table = new google.visualization.DataTable();
+      table.addColumn('string', 'Date');
+      table.addColumn('number', 'Units');
+      trend.forEach(function(t) { table.addRow([t.date, t.total]); });
+      var chart = new google.visualization.LineChart(document.getElementById('trendChart'));
+      chart.draw(table, { legend: 'none', chartArea: { width: '90%', height: '75%' }, colors: ['#1a73e8'] });
+    }
+
+    function drawSku(sku) {
+      var table = google.visualization.arrayToDataTable([
+        ['SKU', 'Units'],
+        ['Still 6pc', sku.still6],
+        ['Still 20pc', sku.still20],
+        ['Sparkling 6pc', sku.sparkling6],
+        ['Sparkling 20pc', sku.sparkling20],
+        ['Legacy Still', sku.legacyStill],
+        ['Legacy Sparkling', sku.legacySparkling]
+      ]);
+      var chart = new google.visualization.ColumnChart(document.getElementById('skuChart'));
+      chart.draw(table, { legend: 'none', chartArea: { width: '85%', height: '70%' }, colors: ['#1a73e8'] });
+    }
+
+    function drawChannel(channelTotals) {
+      var rows = Object.keys(channelTotals).map(function(k) { return [k, channelTotals[k]]; });
+      if (!rows.length) rows = [['No data', 1]];
+      var table = google.visualization.arrayToDataTable([['Channel', 'Units']].concat(rows));
+      var chart = new google.visualization.PieChart(document.getElementById('channelChart'));
+      chart.draw(table, { chartArea: { width: '90%', height: '80%' }, colors: ['#1a73e8', '#34a853', '#999'] });
+    }
+
+    function drawSalespeople(list) {
+      var el = document.getElementById('spChart');
+      if (!list.length) { el.innerHTML = '<div class="empty-note">No salesperson activity in this range.</div>'; return; }
+      var rows = list.map(function(s) { return [s.name, s.total]; });
+      var table = google.visualization.arrayToDataTable([['Salesperson', 'Units']].concat(rows));
+      var chart = new google.visualization.BarChart(el);
+      chart.draw(table, { legend: 'none', chartArea: { width: '70%', height: '85%' }, colors: ['#1a73e8'] });
+    }
+
+    function drawPipeline(pipeline) {
+      var rows = Object.keys(pipeline).map(function(k) { return [k, pipeline[k]]; });
+      if (!rows.length) rows = [['No data', 0]];
+      var table = google.visualization.arrayToDataTable([['Status', 'Customers']].concat(rows));
+      var chart = new google.visualization.BarChart(document.getElementById('pipelineChart'));
+      chart.draw(table, { legend: 'none', chartArea: { width: '70%', height: '85%' }, colors: ['#34a853'] });
+    }
+
+    function renderTopCustomers(list) {
+      var body = document.getElementById('topCustomersBody');
+      body.innerHTML = '';
+      if (!list.length) {
+        var tr = document.createElement('tr');
+        var td = document.createElement('td');
+        td.colSpan = 2;
+        td.className = 'empty-note';
+        td.textContent = 'No sales in this range.';
+        tr.appendChild(td);
+        body.appendChild(tr);
+        return;
+      }
+      list.forEach(function(c) {
+        var tr = document.createElement('tr');
+        [c.name, c.total].forEach(function(v) {
+          var td = document.createElement('td');
+          td.textContent = v;
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    google.charts.load('current', { packages: ['corechart', 'bar'] });
+    google.charts.setOnLoadCallback(function() {
+      ZenAuth.start(function() { applyPreset('30'); });
+    });
+  </script>
+</body>
+</html>
